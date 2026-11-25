@@ -21,9 +21,11 @@ from io import BytesIO
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urljoin
+from zipfile import BadZipFile
 
 import httpx
 import openpyxl
+from openpyxl.utils.exceptions import InvalidFileException
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -164,6 +166,47 @@ def _localizar_cabecalho(ws, limite: int = 60) -> tuple[int, tuple] | None:
     return None
 
 
+class ErroLayoutPlanilha(ValueError):
+    """A planilha lida não segue o layout que o pipeline espera da CMED."""
+
+
+# Posição (base 0) das colunas que o pipeline não consegue dispensar e o trecho
+# que deve aparecer no título delas. Para as colunas de texto basta que o título
+# exista; para as de PMC exige-se "PMC" no título.
+_COLUNAS_ESSENCIAIS = {
+    0: ("substancia", ""),
+    3: ("codigo_ggrem", "GGREM"),
+    8: ("produto", ""),
+    9: ("apresentacao", ""),
+    41: ("pmc_12", "PMC"),
+    43: ("pmc_17", "PMC"),
+    47: ("pmc_18", "PMC"),
+    49: ("pmc_19", "PMC"),
+    53: ("pmc_20", "PMC"),
+}
+
+
+def _validar_cabecalho(cabecalho: tuple) -> None:
+    """
+    Confere se as colunas essenciais estão onde o COLUMN_MAP espera.
+    Se a CMED mudar a estrutura da planilha, o pipeline para com uma
+    mensagem que lista as colunas problemáticas, em vez de gravar no banco
+    valores lidos da coluna errada.
+    """
+    problemas = []
+    for idx, (campo, trecho) in _COLUNAS_ESSENCIAIS.items():
+        titulo = _normalizar_cabecalho(cabecalho[idx]) if idx < len(cabecalho) else ""
+        if not titulo or trecho not in titulo:
+            problemas.append(
+                f"{campo} (coluna {idx + 1}: título encontrado '{titulo}')"
+            )
+    if problemas:
+        raise ErroLayoutPlanilha(
+            "O layout da planilha CMED mudou ou o arquivo está incompleto. "
+            "Colunas fora do esperado: " + "; ".join(problemas)
+        )
+
+
 def parsear_xlsx(conteudo: bytes) -> tuple[list[dict], str]:
     """
     Lê o conteúdo binário do XLSX da CMED e retorna:
@@ -172,12 +215,21 @@ def parsear_xlsx(conteudo: bytes) -> tuple[list[dict], str]:
 
     Aceita o layout antigo (aba única, cabeçalho na linha 43) e o novo
     (abas "Cabeçalho" e "Lista PMC", cabeçalho na linha 1).
+
+    Levanta ErroLayoutPlanilha se o arquivo não for um XLSX legível, se a
+    linha de cabeçalho não for encontrada ou se as colunas essenciais não
+    estiverem nas posições esperadas.
     """
-    wb = openpyxl.load_workbook(
-        BytesIO(conteudo),
-        read_only=True,
-        data_only=True
-    )
+    try:
+        wb = openpyxl.load_workbook(
+            BytesIO(conteudo),
+            read_only=True,
+            data_only=True
+        )
+    except (BadZipFile, InvalidFileException, KeyError, OSError) as exc:
+        raise ErroLayoutPlanilha(
+            "O arquivo recebido não é uma planilha XLSX válida."
+        ) from exc
     ws_capa = wb.active
     ws = wb["Lista PMC"] if "Lista PMC" in wb.sheetnames else ws_capa
 
@@ -185,11 +237,19 @@ def parsear_xlsx(conteudo: bytes) -> tuple[list[dict], str]:
     medicamentos = []
 
     achado = _localizar_cabecalho(ws)
-    if achado:
-        header_row, cabecalho = achado
-        mapa = _montar_mapa_colunas(cabecalho)
-    else:
-        header_row, mapa = HEADER_ROW, COLUMN_MAP
+    if not achado:
+        wb.close()
+        raise ErroLayoutPlanilha(
+            "Linha de cabeçalho com 'CÓDIGO GGREM' não encontrada nas primeiras "
+            "linhas da planilha."
+        )
+    header_row, cabecalho = achado
+    try:
+        _validar_cabecalho(cabecalho)
+    except ErroLayoutPlanilha:
+        wb.close()
+        raise
+    mapa = _montar_mapa_colunas(cabecalho)
 
     for row_num, row in enumerate(ws.iter_rows(values_only=True), start=1):
 
