@@ -186,6 +186,16 @@ npm run lint
 npm run build
 ```
 
+Sem configuração extra, os testes de integração com PostgreSQL são ignorados e a suíte usa SQLite. Para rodar também os testes contra o mesmo mecanismo de busca da produção (`pg_trgm`) e contra o upsert do pipeline, aponte `TEST_DATABASE_URL` para um banco PostgreSQL descartável. **Atenção:** o teste apaga o schema `public` desse banco e recria as tabelas pelas migrações Alembic.
+
+```bash
+docker compose up -d db
+docker compose exec db psql -U pharmaprice -c "CREATE DATABASE pharmaprice_test"
+cd backend
+TEST_DATABASE_URL=postgresql+psycopg://pharmaprice:pharmaprice@127.0.0.1:5434/pharmaprice_test \
+  pytest --cov=app tests/ --cov-report=term-missing
+```
+
 ---
 
 ## Implantação
@@ -237,7 +247,7 @@ Todas as respostas incluem o cabeçalho `Server-Timing` com o tempo de processam
 - [x] Chips de buscas recentes na Home
 - [x] Configurações de usuário com persistência local (UF, raio, preferências de tipo)
 - [x] Design responsivo baseado em protótipo Figma
-- [x] Testes automatizados do backend: 39 testes, 73% de cobertura na versão atual (71% na versão medida no artigo)
+- [x] Testes automatizados do backend: 82 casos de teste com PostgreSQL (49 sem ele, que roda só a parte em SQLite) e 82% de cobertura (75% sem PostgreSQL)
 - [x] Variável de ambiente para URL da API (`VITE_API_URL`)
 - [x] Implantação em produção (Vercel + Render)
 
