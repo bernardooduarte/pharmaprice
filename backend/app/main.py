@@ -6,6 +6,9 @@ from time import perf_counter
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.medicamentos import router as medicamentos_router
 from app.cmed.pipeline import atualizar_cmed_do_site
@@ -19,9 +22,11 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if settings.cmed_auto_sync:
-        asyncio.create_task(_sincronizar_cmed_em_background())
+    # A referencia evita que o coletor de lixo descarte a tarefa em andamento.
+    tarefa = asyncio.create_task(_sincronizar_cmed_em_background()) if settings.cmed_auto_sync else None
     yield
+    if tarefa:
+        tarefa.cancel()
 
 
 app = FastAPI(
@@ -34,9 +39,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET"],
 )
 
 app.include_router(medicamentos_router)
@@ -73,8 +76,9 @@ async def _sincronizar_cmed_em_background() -> None:
         cmed_sync_status["ultimo_erro"] = None
         logger.info(f"Sincronizacao CMED concluida: {stats}")
     except Exception as exc:
-        cmed_sync_status["ultimo_erro"] = str(exc)
-        logger.error(f"Falha ao sincronizar dados da CMED: {exc}")
+        # A causa vai so para o log: /cmed/status e publico.
+        cmed_sync_status["ultimo_erro"] = "Falha na sincronizacao. Consulte os logs do servidor."
+        logger.error("Falha ao sincronizar dados da CMED", exc_info=exc)
     finally:
         session.close()
         cmed_sync_status["em_andamento"] = False
@@ -84,6 +88,18 @@ async def _sincronizar_cmed_em_background() -> None:
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/health/ready")
+def health_ready():
+    """Confere tambem o banco; use para diagnosticar a implantacao."""
+    try:
+        with SessionLocal() as session:
+            session.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        logger.error("Banco de dados indisponivel", exc_info=exc)
+        return JSONResponse({"status": "indisponivel", "banco": "erro"}, status_code=503)
+    return {"status": "ok", "banco": "ok"}
 
 
 @app.get("/")

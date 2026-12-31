@@ -164,6 +164,7 @@ def test_comparacao_precos_retorna_estrutura_corrreta():
         "fonte",
         "tipo_fonte",
         "data_coleta",
+        "demonstrativo",
         "acima_pmc",
         "diferenca_valor",
         "diferenca_percentual",

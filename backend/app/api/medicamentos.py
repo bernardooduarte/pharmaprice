@@ -1,16 +1,24 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Annotated, Optional
 from difflib import SequenceMatcher
 
 import logging
 from time import perf_counter
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
 
+from app.cmed.aliquotas import (
+    CONSULTADO_EM,
+    REGRAS_ICMS,
+    ResultadoPmc,
+    StatusPmc,
+    resolver_pmc,
+)
+from app.core.seguranca import exigir_admin
 from app.db.models import HistoricoPreco, Medicamento
 from app.db.session import get_db
 
@@ -18,35 +26,29 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/medicamentos", tags=["medicamentos"])
 
-PMC_POR_UF = {
-    "AC": "pmc_12",
-    "AL": "pmc_12",
-    "AM": "pmc_17",
-    "AP": "pmc_17",
-    "BA": "pmc_17",
-    "CE": "pmc_12",
-    "DF": "pmc_12",
-    "ES": "pmc_12",
-    "GO": "pmc_12",
-    "MA": "pmc_17",
-    "MG": "pmc_18",
-    "MS": "pmc_12",
-    "MT": "pmc_12",
-    "PA": "pmc_12",
-    "PB": "pmc_17",
-    "PE": "pmc_17",
-    "PI": "pmc_12",
-    "PR": "pmc_17",
-    "RJ": "pmc_20",
-    "RN": "pmc_12",
-    "RO": "pmc_12",
-    "RR": "pmc_12",
-    "RS": "pmc_12",
-    "SC": "pmc_12",
-    "SE": "pmc_12",
-    "SP": "pmc_17",
-    "TO": "pmc_12",
-}
+def _validar_uf(uf: str) -> str:
+    uf = uf.upper()
+    if uf not in REGRAS_ICMS:
+        raise ValueError("UF invalida")
+    return uf
+
+
+Uf = Annotated[
+    str,
+    AfterValidator(_validar_uf),
+    Query(min_length=2, max_length=2, description="Sigla da UF, por exemplo MG"),
+]
+
+
+class RegraPmcResponse(BaseModel):
+    """Como o PMC foi escolhido: sem status "confirmado", nao ha teto a exibir."""
+
+    status: StatusPmc
+    aliquota_icms: Optional[float] = None
+    base_legal: str
+    fonte_url: str
+    consultado_em: date = CONSULTADO_EM
+    mensagem: Optional[str] = None
 
 
 class MedicamentoResumoResponse(BaseModel):
@@ -58,7 +60,8 @@ class MedicamentoResumoResponse(BaseModel):
     tipo_produto: Optional[str] = None
     classe_terapeutica: Optional[str] = None
     pmc: Optional[float] = None
-    campo_pmc_usado: str
+    campo_pmc_usado: Optional[str] = None
+    regra_pmc: RegraPmcResponse
     uf: str
     data_publicacao_cmed: Optional[str] = None
 
@@ -83,9 +86,16 @@ class MedicamentoDetalheResponse(BaseModel):
     pmc_0: Optional[float] = None
     pmc_12: Optional[float] = None
     pmc_17: Optional[float] = None
+    pmc_17_5: Optional[float] = None
     pmc_18: Optional[float] = None
     pmc_19: Optional[float] = None
+    pmc_19_5: Optional[float] = None
     pmc_20: Optional[float] = None
+    pmc_20_5: Optional[float] = None
+    pmc_21: Optional[float] = None
+    pmc_22: Optional[float] = None
+    pmc_22_5: Optional[float] = None
+    pmc_23: Optional[float] = None
     fonte_url: Optional[str] = None
     data_publicacao_cmed: Optional[str] = None
     historico_precos_count: int
@@ -94,11 +104,15 @@ class MedicamentoDetalheResponse(BaseModel):
 class HistoricoPrecoCreateRequest(BaseModel):
     preco: Decimal = Field(..., gt=0)
     pmc: Optional[Decimal] = Field(default=None, gt=0)
-    uf: str = Field(..., min_length=2, max_length=2)
+    uf: Annotated[str, AfterValidator(_validar_uf)]
     fonte: str = Field(..., min_length=2, max_length=255)
     tipo_fonte: str = Field(..., min_length=2, max_length=100)
     data_coleta: Optional[datetime] = None
     observacao: Optional[str] = None
+    demonstrativo: bool = Field(
+        default=True,
+        description="Envie false somente para preco realmente coletado",
+    )
 
 
 class HistoricoPrecoResponse(BaseModel):
@@ -111,6 +125,7 @@ class HistoricoPrecoResponse(BaseModel):
     tipo_fonte: str
     data_coleta: datetime
     observacao: Optional[str] = None
+    demonstrativo: bool
     created_at: datetime
 
 
@@ -119,6 +134,7 @@ class ComparacaoPrecoItemResponse(BaseModel):
     fonte: str
     tipo_fonte: str
     data_coleta: datetime
+    demonstrativo: bool
     acima_pmc: Optional[bool] = None
     diferenca_valor: Optional[float] = None
     diferenca_percentual: Optional[float] = None
@@ -131,6 +147,7 @@ class ComparacaoPrecosResponse(BaseModel):
     apresentacao: str
     uf: str
     pmc: Optional[float] = None
+    regra_pmc: RegraPmcResponse
     precos_encontrados: list[ComparacaoPrecoItemResponse]
 
 
@@ -138,13 +155,32 @@ def _to_float(value: Optional[Decimal]) -> Optional[float]:
     return float(value) if value is not None else None
 
 
-def _campo_pmc_por_uf(uf: str) -> str:
-    return PMC_POR_UF.get(uf.upper(), "pmc_18")
+def _regra_response(resultado: ResultadoPmc) -> RegraPmcResponse:
+    return RegraPmcResponse(
+        status=resultado.status,
+        aliquota_icms=_to_float(resultado.aliquota),
+        base_legal=resultado.base_legal,
+        fonte_url=resultado.fonte_url,
+        mensagem=resultado.mensagem,
+    )
 
 
-def _pmc_do_medicamento(medicamento: Medicamento, uf: str) -> Optional[Decimal]:
-    campo_pmc = _campo_pmc_por_uf(uf)
-    return getattr(medicamento, campo_pmc)
+def _resumo(medicamento: Medicamento, uf: str) -> MedicamentoResumoResponse:
+    resultado = resolver_pmc(medicamento, uf)
+    return MedicamentoResumoResponse(
+        id=medicamento.id,
+        produto=medicamento.produto,
+        substancia=medicamento.substancia,
+        apresentacao=medicamento.apresentacao,
+        laboratorio=medicamento.laboratorio,
+        tipo_produto=medicamento.tipo_produto,
+        classe_terapeutica=medicamento.classe_terapeutica,
+        pmc=_to_float(resultado.valor),
+        campo_pmc_usado=resultado.campo,
+        regra_pmc=_regra_response(resultado),
+        uf=uf,
+        data_publicacao_cmed=medicamento.data_publicacao_cmed,
+    )
 
 
 def _buscar_medicamento_ou_404(db: Session, medicamento_id: int) -> Medicamento:
@@ -165,6 +201,7 @@ def _serializar_historico(historico: HistoricoPreco) -> HistoricoPrecoResponse:
         tipo_fonte=historico.tipo_fonte,
         data_coleta=historico.data_coleta,
         observacao=historico.observacao,
+        demonstrativo=historico.demonstrativo,
         created_at=historico.created_at,
     )
 
@@ -172,12 +209,11 @@ def _serializar_historico(historico: HistoricoPreco) -> HistoricoPrecoResponse:
 @router.get("/", response_model=list[MedicamentoResumoResponse])
 def buscar_medicamentos(
     q: str = Query(..., min_length=2, description="Nome comercial ou principio ativo"),
-    uf: str = Query("MG", description="UF para selecao do PMC"),
+    uf: Uf = "MG",
     limit: int = Query(20, le=100),
     db: Session = Depends(get_db),
 ):
     inicio = perf_counter()
-    campo_pmc = _campo_pmc_por_uf(uf)
 
     if db.get_bind().dialect.name == "sqlite":
         candidatos = db.query(Medicamento).all()
@@ -223,25 +259,10 @@ def buscar_medicamentos(
 
     logger.info(
         "busca q=%r uf=%s resultados=%d db_ms=%.1f",
-        q, uf.upper(), len(resultados), (perf_counter() - inicio) * 1000,
+        q, uf, len(resultados), (perf_counter() - inicio) * 1000,
     )
 
-    return [
-        MedicamentoResumoResponse(
-            id=m.id,
-            produto=m.produto,
-            substancia=m.substancia,
-            apresentacao=m.apresentacao,
-            laboratorio=m.laboratorio,
-            tipo_produto=m.tipo_produto,
-            classe_terapeutica=m.classe_terapeutica,
-            pmc=_to_float(getattr(m, campo_pmc)),
-            campo_pmc_usado=campo_pmc,
-            uf=uf.upper(),
-            data_publicacao_cmed=m.data_publicacao_cmed,
-        )
-        for m in resultados
-    ]
+    return [_resumo(m, uf) for m in resultados]
 
 
 @router.get("/{medicamento_id}", response_model=MedicamentoDetalheResponse)
@@ -271,9 +292,16 @@ def detalhar_medicamento(
         pmc_0=_to_float(medicamento.pmc_0),
         pmc_12=_to_float(medicamento.pmc_12),
         pmc_17=_to_float(medicamento.pmc_17),
+        pmc_17_5=_to_float(medicamento.pmc_17_5),
         pmc_18=_to_float(medicamento.pmc_18),
         pmc_19=_to_float(medicamento.pmc_19),
+        pmc_19_5=_to_float(medicamento.pmc_19_5),
         pmc_20=_to_float(medicamento.pmc_20),
+        pmc_20_5=_to_float(medicamento.pmc_20_5),
+        pmc_21=_to_float(medicamento.pmc_21),
+        pmc_22=_to_float(medicamento.pmc_22),
+        pmc_22_5=_to_float(medicamento.pmc_22_5),
+        pmc_23=_to_float(medicamento.pmc_23),
         fonte_url=medicamento.fonte_url,
         data_publicacao_cmed=medicamento.data_publicacao_cmed,
         historico_precos_count=len(medicamento.historico_precos),
@@ -283,7 +311,7 @@ def detalhar_medicamento(
 @router.get("/{medicamento_id}/equivalentes", response_model=list[MedicamentoResumoResponse])
 def listar_equivalentes(
     medicamento_id: int,
-    uf: str = Query("MG", min_length=2, max_length=2),
+    uf: Uf = "MG",
     limit: int = Query(6, le=12),
     db: Session = Depends(get_db),
 ):
@@ -292,7 +320,6 @@ def listar_equivalentes(
     Usado para exibir equivalentes na tela de detalhes.
     """
     medicamento = _buscar_medicamento_ou_404(db, medicamento_id)
-    campo_pmc = _campo_pmc_por_uf(uf)
 
     equivalentes = (
         db.query(Medicamento)
@@ -305,22 +332,7 @@ def listar_equivalentes(
         .all()
     )
 
-    return [
-        MedicamentoResumoResponse(
-            id=m.id,
-            produto=m.produto,
-            substancia=m.substancia,
-            apresentacao=m.apresentacao,
-            laboratorio=m.laboratorio,
-            tipo_produto=m.tipo_produto,
-            classe_terapeutica=m.classe_terapeutica,
-            pmc=_to_float(getattr(m, campo_pmc)),
-            campo_pmc_usado=campo_pmc,
-            uf=uf.upper(),
-            data_publicacao_cmed=m.data_publicacao_cmed,
-        )
-        for m in equivalentes
-    ]
+    return [_resumo(m, uf) for m in equivalentes]
 
 
 @router.get(
@@ -329,12 +341,7 @@ def listar_equivalentes(
 )
 def listar_historico_precos(
     medicamento_id: int,
-    uf: str | None = Query(
-        default=None,
-        min_length=2,
-        max_length=2,
-        description="UF opcional para filtrar o historico, por exemplo MG",
-    ),
+    uf: Uf | None = None,
     db: Session = Depends(get_db),
 ):
     _buscar_medicamento_ou_404(db, medicamento_id)
@@ -346,7 +353,7 @@ def listar_historico_precos(
     )
 
     if uf:
-        query = query.filter(HistoricoPreco.uf == uf.upper())
+        query = query.filter(HistoricoPreco.uf == uf)
 
     return [_serializar_historico(item) for item in query.all()]
 
@@ -355,6 +362,7 @@ def listar_historico_precos(
     "/{medicamento_id}/historico-precos",
     response_model=HistoricoPrecoResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(exigir_admin)],
 )
 def criar_historico_preco(
     medicamento_id: int,
@@ -362,8 +370,8 @@ def criar_historico_preco(
     db: Session = Depends(get_db),
 ):
     medicamento = _buscar_medicamento_ou_404(db, medicamento_id)
-    uf = payload.uf.upper()
-    pmc = payload.pmc if payload.pmc is not None else _pmc_do_medicamento(medicamento, uf)
+    uf = payload.uf
+    pmc = payload.pmc if payload.pmc is not None else resolver_pmc(medicamento, uf).valor
 
     historico = HistoricoPreco(
         medicamento_id=medicamento.id,
@@ -374,6 +382,7 @@ def criar_historico_preco(
         tipo_fonte=payload.tipo_fonte,
         data_coleta=payload.data_coleta or datetime.now(UTC).replace(tzinfo=None),
         observacao=payload.observacao,
+        demonstrativo=payload.demonstrativo,
     )
     db.add(historico)
     db.commit()
@@ -388,12 +397,12 @@ def criar_historico_preco(
 )
 def comparar_precos(
     medicamento_id: int,
-    uf: str = Query("MG", min_length=2, max_length=2),
+    uf: Uf = "MG",
     db: Session = Depends(get_db),
 ):
     medicamento = _buscar_medicamento_ou_404(db, medicamento_id)
-    uf = uf.upper()
-    pmc_referencia = _pmc_do_medicamento(medicamento, uf)
+    resultado = resolver_pmc(medicamento, uf)
+    pmc_referencia = resultado.valor
 
     historicos = (
         db.query(HistoricoPreco)
@@ -425,6 +434,7 @@ def comparar_precos(
                 fonte=historico.fonte,
                 tipo_fonte=historico.tipo_fonte,
                 data_coleta=historico.data_coleta,
+                demonstrativo=historico.demonstrativo,
                 acima_pmc=acima_pmc,
                 diferenca_valor=diferenca_valor,
                 diferenca_percentual=diferenca_percentual,
@@ -438,5 +448,6 @@ def comparar_precos(
         apresentacao=medicamento.apresentacao,
         uf=uf,
         pmc=_to_float(pmc_referencia),
+        regra_pmc=_regra_response(resultado),
         precos_encontrados=precos_encontrados,
     )

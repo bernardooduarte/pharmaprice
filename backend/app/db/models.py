@@ -13,6 +13,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    true,
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
 
@@ -56,9 +57,16 @@ class Medicamento(Base):
 
     pmc_12 = Column(Numeric(12, 2))
     pmc_17 = Column(Numeric(12, 2))
+    pmc_17_5 = Column(Numeric(12, 2))
     pmc_18 = Column(Numeric(12, 2))
     pmc_19 = Column(Numeric(12, 2))
+    pmc_19_5 = Column(Numeric(12, 2))
     pmc_20 = Column(Numeric(12, 2))
+    pmc_20_5 = Column(Numeric(12, 2))
+    pmc_21 = Column(Numeric(12, 2))
+    pmc_22 = Column(Numeric(12, 2))
+    pmc_22_5 = Column(Numeric(12, 2))
+    pmc_23 = Column(Numeric(12, 2))
 
     restricao_hospitalar = Column(Boolean, default=False)
     cap = Column(Boolean, default=False)
@@ -101,6 +109,7 @@ class HistoricoPreco(Base):
     tipo_fonte = Column(String(100), nullable=False)
     data_coleta = Column(DateTime, nullable=False, default=utc_now)
     observacao = Column(Text)
+    demonstrativo = Column(Boolean, nullable=False, default=True, server_default=true())
     created_at = Column(DateTime, nullable=False, default=utc_now)
 
     medicamento = relationship("Medicamento", back_populates="historico_precos")

@@ -10,21 +10,23 @@ Estrutura da planilha (confirmada em 10/06/2026):
   - Cabeçalho real: linha 43
   - Dados: linhas 44 em diante
   - Total: ~25.435 linhas x 74 colunas
-  - PMC 18% (MG padrão): coluna 47 (índice base 0)
+  - PMC: 13 alíquotas de ICMS (0% a 23%), localizadas pelo título da coluna
 """
+import asyncio
 import logging
 import re
 import unicodedata
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
-from pathlib import Path
 from typing import Optional
 from urllib.parse import urljoin
 
 import httpx
 import openpyxl
 from sqlalchemy.orm import Session
+
+from app.cmed.aliquotas import CAMPO_POR_ALIQUOTA
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +44,10 @@ _LINK_XLSX_PMC = re.compile(
 HEADER_ROW = 43
 
 
+# Layout publicado pela CMED (74 colunas, conferido na lista de 24/12/2026). A leitura
+# real usa os titulos do cabecalho; este mapa documenta as posicoes esperadas.
+# As colunas "ALC" (Areas de Livre Comercio) nao sao importadas: valem por municipio,
+# e o sistema so conhece a UF.
 COLUMN_MAP = {
     0:  "substancia",
     1:  "cnpj",
@@ -60,9 +66,16 @@ COLUMN_MAP = {
     40: "pmc_0",
     41: "pmc_12",
     43: "pmc_17",
+    45: "pmc_17_5",
     47: "pmc_18",
     49: "pmc_19",
+    51: "pmc_19_5",
     53: "pmc_20",
+    55: "pmc_20_5",
+    57: "pmc_21",
+    59: "pmc_22",
+    61: "pmc_22_5",
+    63: "pmc_23",
     65: "restricao_hospitalar",
     66: "cap",
     67: "confaz_87",
@@ -72,13 +85,21 @@ COLUMN_MAP = {
 }
 
 
+_CAMPOS_OBRIGATORIOS = ("codigo_ggrem", "substancia", "produto", "apresentacao")
+
+
+class LayoutCmedInvalido(ValueError):
+    """A planilha nao tem o cabecalho esperado; importar arriscaria trocar precos."""
+
+
 def _parse_decimal(value) -> Optional[Decimal]:
     """Converte string ou número para Decimal. Retorna None se inválido."""
     if value is None:
         return None
     try:
 
-        cleaned = str(value).strip().replace(",", ".").replace(" ", "")
+        # O asterisco marca item isento de ICMS (ex.: "54,23*"); o numero continua valido.
+        cleaned = str(value).strip().rstrip("*").replace(",", ".").replace(" ", "")
         if cleaned in ("", "-", "    -     "):
             return None
         return Decimal(cleaned)
@@ -112,16 +133,14 @@ def _row_to_dict(row_values: tuple, mapa: dict = COLUMN_MAP) -> dict:
             continue
         value = row_values[col_idx]
 
-        if field_name in ("pf_sem_impostos", "pf_0", "pmc_sem_impostos",
-                          "pmc_0", "pmc_12", "pmc_17", "pmc_18",
-                          "pmc_19", "pmc_20"):
+        if field_name.startswith(("pf_", "pmc_")):
             data[field_name] = _parse_decimal(value)
         elif field_name in ("restricao_hospitalar", "cap", "confaz_87", "icms_0"):
             data[field_name] = _parse_bool_flag(value)
         else:
 
             cleaned = str(value).strip() if value is not None else None
-            if cleaned in ("", "-", "    -     ", "None"):
+            if cleaned in ("", "-", "- (*)", "None"):
                 cleaned = None
             data[field_name] = cleaned
 
@@ -136,6 +155,19 @@ def _normalizar_cabecalho(valor) -> str:
 
 
 _COLUNAS_POR_TITULO = {
+    "SUBSTANCIA": "substancia",
+    "CNPJ": "cnpj",
+    "LABORATORIO": "laboratorio",
+    "CODIGO GGREM": "codigo_ggrem",
+    "REGISTRO": "registro",
+    "EAN 1": "ean1",
+    "PRODUTO": "produto",
+    "APRESENTACAO": "apresentacao",
+    "CLASSE TERAPEUTICA": "classe_terapeutica",
+    "REGIME DE PRECO": "regime_preco",
+    "PF SEM IMPOSTOS": "pf_sem_impostos",
+    "PF 0%": "pf_0",
+    "PMC SEM IMPOSTOS": "pmc_sem_impostos",
     "RESTRICAO HOSPITALAR": "restricao_hospitalar",
     "CAP": "cap",
     "CONFAZ 87": "confaz_87",
@@ -143,16 +175,36 @@ _COLUNAS_POR_TITULO = {
     "TARJA": "tarja",
 }
 
+_TITULO_PMC = re.compile(r"PMC (\d+(?:,\d+)?)%")
+
 
 def _montar_mapa_colunas(cabecalho: tuple) -> dict:
-    """Parte do COLUMN_MAP e reposiciona as colunas finais conforme o cabeçalho real."""
-    mapa = {i: c for i, c in COLUMN_MAP.items() if i < 65}
+    """
+    Associa cada coluna ao campo do modelo pelo titulo, nunca pela posicao.
+
+    Levanta LayoutCmedInvalido se faltar alguma coluna de identificacao ou de PMC:
+    e melhor recusar a planilha do que gravar o preco de outra aliquota.
+    """
+    mapa = {}
     for idx, titulo in enumerate(cabecalho):
-        titulo = _normalizar_cabecalho(titulo)
+        titulo = _normalizar_cabecalho(titulo).replace(" %", "%")
         if titulo in _COLUNAS_POR_TITULO:
             mapa[idx] = _COLUNAS_POR_TITULO[titulo]
+        elif titulo.startswith("TIPO DE PRODUTO"):
+            mapa[idx] = "tipo_produto"
         elif titulo.startswith("COMERCIALIZACAO"):
             mapa[idx] = "comercializacao_2025"
+        elif match := _TITULO_PMC.fullmatch(titulo):
+            campo = CAMPO_POR_ALIQUOTA.get(Decimal(match.group(1).replace(",", ".")))
+            if campo is None:
+                logger.warning("Aliquota de PMC desconhecida na planilha: %s", titulo)
+            else:
+                mapa[idx] = campo
+
+    obrigatorias = {*_CAMPOS_OBRIGATORIOS, *CAMPO_POR_ALIQUOTA.values(),
+                    "tipo_produto", "restricao_hospitalar", "icms_0"}
+    if ausentes := obrigatorias - set(mapa.values()):
+        raise LayoutCmedInvalido(f"Colunas ausentes na planilha da CMED: {sorted(ausentes)}")
     return mapa
 
 
@@ -185,11 +237,10 @@ def parsear_xlsx(conteudo: bytes) -> tuple[list[dict], str]:
     medicamentos = []
 
     achado = _localizar_cabecalho(ws)
-    if achado:
-        header_row, cabecalho = achado
-        mapa = _montar_mapa_colunas(cabecalho)
-    else:
-        header_row, mapa = HEADER_ROW, COLUMN_MAP
+    if achado is None:
+        raise LayoutCmedInvalido("Cabecalho da planilha da CMED nao encontrado")
+    header_row, cabecalho = achado
+    mapa = _montar_mapa_colunas(cabecalho)
 
     for row_num, row in enumerate(ws.iter_rows(values_only=True), start=1):
 
@@ -241,6 +292,20 @@ async def baixar_xlsx_remoto(cliente: httpx.AsyncClient, url: str) -> bytes:
     return resposta.content
 
 
+def _lista_ja_importada(session: Session, url_xlsx: str) -> bool:
+    """
+    True se a lista publicada ja esta no banco. Exige PMC de 23% preenchido, coluna que
+    so existe apos a migracao das aliquotas: bancos antigos sao reimportados uma vez.
+    """
+    from app.db.models import Medicamento
+
+    return session.query(
+        session.query(Medicamento.id)
+        .filter(Medicamento.fonte_url == url_xlsx, Medicamento.pmc_23.is_not(None))
+        .exists()
+    ).scalar()
+
+
 async def atualizar_cmed_do_site(session: Session) -> dict:
     """
     Ponta a ponta: localiza o arquivo mais recente no site da CMED, baixa,
@@ -248,10 +313,16 @@ async def atualizar_cmed_do_site(session: Session) -> dict:
     """
     async with httpx.AsyncClient() as cliente:
         url_xlsx = await localizar_url_xlsx_atual(cliente)
+        if _lista_ja_importada(session, url_xlsx):
+            logger.info("Lista da CMED ja importada, nada a fazer: %s", url_xlsx)
+            return {"processados": 0, "erros": 0, "total": 0, "ja_atualizado": True}
         conteudo = await baixar_xlsx_remoto(cliente, url_xlsx)
 
-    medicamentos, data_publicacao = parsear_xlsx(conteudo)
-    return salvar_no_banco(
+    # Parsing e gravacao levam minutos e sao sincronos: fora do event loop, a API
+    # (inclusive /health) continua respondendo durante a sincronizacao.
+    medicamentos, data_publicacao = await asyncio.to_thread(parsear_xlsx, conteudo)
+    return await asyncio.to_thread(
+        salvar_no_banco,
         session,
         medicamentos,
         data_publicacao=data_publicacao,
@@ -272,9 +343,6 @@ def parsear_arquivo_local(caminho: str) -> tuple[list[dict], str]:
 TAMANHO_LOTE = 1000
 
 
-_CAMPOS_OBRIGATORIOS = ("codigo_ggrem", "substancia", "produto", "apresentacao")
-
-
 def salvar_no_banco(
     session: Session,
     medicamentos: list[dict],
@@ -293,7 +361,7 @@ def salvar_no_banco(
 
     from app.db.models import Medicamento
 
-    data_coleta = datetime.utcnow()
+    data_coleta = datetime.now(UTC).replace(tzinfo=None)
     processados = 0
     erros = 0
 

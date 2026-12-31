@@ -1,203 +1,54 @@
 """
 Seed demonstrativo para historico de precos.
 
+Todos os precos e nomes de farmacia abaixo sao FICTICIOS. Nenhum valor foi coletado
+em estabelecimento real; os registros sao gravados com ``demonstrativo=True``.
+
 Uso:
 python -m app.scripts.seed_historico_precos
+python -m app.scripts.seed_historico_precos --recriar   # troca os registros demonstrativos
 """
+import argparse
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy import or_
+from sqlalchemy.orm import Session
 
+from app.cmed.aliquotas import resolver_pmc
 from app.db.models import HistoricoPreco, Medicamento
 from app.db.session import SessionLocal
 
-SEMENTES = [
-    {
-        "termo": "DIPIRONA",
-        "uf": "MG",
-        "registros": [
-            {
-                "preco": Decimal("12.49"),
-                "fonte": "Drogaria Exemplo Centro",
-                "tipo_fonte": "farmacia",
-                "dias_atras": 10,
-                "observacao": "Preco promocional em loja fisica.",
-            },
-            {
-                "preco": Decimal("13.90"),
-                "fonte": "Marketplace Farma",
-                "tipo_fonte": "e-commerce",
-                "dias_atras": 4,
-                "observacao": "Preco praticado no canal online.",
-            },
-        ],
-    },
-    {
-        "termo": "LOSARTANA",
-        "uf": "SP",
-        "registros": [
-            {
-                "preco": Decimal("22.80"),
-                "fonte": "Rede Popular Saude",
-                "tipo_fonte": "farmacia",
-                "dias_atras": 8,
-                "observacao": "Levantamento manual de TCC.",
-            },
-            {
-                "preco": Decimal("24.10"),
-                "fonte": "App Farma Popular",
-                "tipo_fonte": "app",
-                "dias_atras": 2,
-                "observacao": "Preco com retirada em loja.",
-            },
-        ],
-    },
-    {
-        "termo": "ROSUVASTATINA",
-        "uf": "MG",
-        "registros": [
-            {
-                "preco": Decimal("58.90"),
-                "fonte": "Drogaria Bairro Sul",
-                "tipo_fonte": "farmacia",
-                "dias_atras": 6,
-                "observacao": "Preco regular sem desconto.",
-            },
-            {
-                "preco": Decimal("61.50"),
-                "fonte": "Farmacia Online Brasil",
-                "tipo_fonte": "e-commerce",
-                "dias_atras": 1,
-                "observacao": "Preco online sem frete incluso.",
-            },
-        ],
-    },
-    {
-        "termo": "ATORVASTATINA",
-        "uf": "MG",
-        "registros": [
-            {
-                "multiplicador": Decimal("0.85"),
-                "fonte": "Drogaria Jardim",
-                "tipo_fonte": "farmacia",
-                "dias_atras": 15,
-                "observacao": "Preco abaixo do PMC para demonstracao.",
-            },
-            {
-                "multiplicador": Decimal("0.98"),
-                "fonte": "Farma Cidade",
-                "tipo_fonte": "e-commerce",
-                "dias_atras": 8,
-                "observacao": "Preco proximo ao PMC vigente.",
-            },
-            {
-                "multiplicador": Decimal("1.08"),
-                "fonte": "Drogaria Central",
-                "tipo_fonte": "farmacia",
-                "dias_atras": 2,
-                "observacao": "Preco acima do PMC para comparacao.",
-            },
-        ],
-    },
-    {
-        "termo": "METFORMINA",
-        "uf": "SP",
-        "registros": [
-            {
-                "multiplicador": Decimal("0.85"),
-                "fonte": "Rede Bem Estar",
-                "tipo_fonte": "farmacia",
-                "dias_atras": 15,
-                "observacao": "Preco abaixo do PMC para demonstracao.",
-            },
-            {
-                "multiplicador": Decimal("0.98"),
-                "fonte": "Farma Popular SP",
-                "tipo_fonte": "app",
-                "dias_atras": 8,
-                "observacao": "Preco proximo ao PMC vigente.",
-            },
-            {
-                "multiplicador": Decimal("1.08"),
-                "fonte": "Drogaria Paulista",
-                "tipo_fonte": "farmacia",
-                "dias_atras": 2,
-                "observacao": "Preco acima do PMC para comparacao.",
-            },
-        ],
-    },
-    {
-        "termo": "OMEPRAZOL",
-        "uf": "MG",
-        "registros": [
-            {
-                "multiplicador": Decimal("0.85"),
-                "fonte": "Farma Centro Sul",
-                "tipo_fonte": "farmacia",
-                "dias_atras": 15,
-                "observacao": "Preco abaixo do PMC para demonstracao.",
-            },
-            {
-                "multiplicador": Decimal("0.98"),
-                "fonte": "App Saude MG",
-                "tipo_fonte": "e-commerce",
-                "dias_atras": 8,
-                "observacao": "Preco proximo ao PMC vigente.",
-            },
-            {
-                "multiplicador": Decimal("1.08"),
-                "fonte": "Drogaria Horizonte",
-                "tipo_fonte": "farmacia",
-                "dias_atras": 2,
-                "observacao": "Preco acima do PMC para comparacao.",
-            },
-        ],
-    },
-    {
-        "termo": "AMOXICILINA",
-        "uf": "RJ",
-        "registros": [
-            {
-                "multiplicador": Decimal("0.85"),
-                "fonte": "Drogaria Carioca",
-                "tipo_fonte": "farmacia",
-                "dias_atras": 15,
-                "observacao": "Preco abaixo do PMC para demonstracao.",
-            },
-            {
-                "multiplicador": Decimal("0.98"),
-                "fonte": "Farma Online RJ",
-                "tipo_fonte": "e-commerce",
-                "dias_atras": 8,
-                "observacao": "Preco proximo ao PMC vigente.",
-            },
-            {
-                "multiplicador": Decimal("1.08"),
-                "fonte": "Farmacia da Praia",
-                "tipo_fonte": "farmacia",
-                "dias_atras": 2,
-                "observacao": "Preco acima do PMC para comparacao.",
-            },
-        ],
-    },
-]
+OBSERVACAO = "Preco ficticio, gerado para demonstracao."
 
-PMC_POR_UF = {
-    "MG": "pmc_18",
-    "SP": "pmc_17",
-    "RJ": "pmc_20",
-}
+# (fonte, tipo da fonte, dias atras, fator sobre o PMC)
+REGISTROS = (
+    ("Farmacia Ficticia A", "farmacia", 15, Decimal("0.85")),
+    ("Farmacia Ficticia B", "e-commerce", 8, Decimal("0.98")),
+    ("Farmacia Ficticia C", "farmacia", 2, Decimal("1.08")),
+)
+
+SEMENTES = (
+    ("DIPIRONA", "MG"),
+    ("LOSARTANA", "SP"),
+    ("ROSUVASTATINA", "MG"),
+    ("ATORVASTATINA", "MG"),
+    ("METFORMINA", "SP"),
+    ("OMEPRAZOL", "MG"),
+    ("AMOXICILINA", "PR"),
+)
 
 
-def buscar_medicamento_por_termo(db, termo: str) -> Medicamento | None:
+def buscar_medicamento_por_termo(db: Session, termo: str) -> Medicamento | None:
     return (
         db.query(Medicamento)
         .filter(
             or_(
                 Medicamento.substancia.ilike(f"%{termo}%"),
                 Medicamento.produto.ilike(f"%{termo}%"),
-            )
+            ),
+            Medicamento.restricao_hospitalar.is_not(True),
+            Medicamento.pmc_18.is_not(None),
         )
         .order_by(Medicamento.id.asc())
         .first()
@@ -208,69 +59,70 @@ def calcular_preco(pmc: Decimal, multiplicador: Decimal) -> Decimal:
     return (pmc * multiplicador).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def main() -> None:
-    db = SessionLocal()
+def popular(db: Session, recriar: bool = False) -> int:
+    """Insere os precos ficticios e devolve quantos foram criados. Nao toca nos reais."""
+    if recriar:
+        db.query(HistoricoPreco).filter(HistoricoPreco.demonstrativo.is_(True)).delete()
+
+    agora = datetime.now(UTC).replace(tzinfo=None)
     inseridos = 0
 
-    try:
-        for semente in SEMENTES:
-            medicamento = buscar_medicamento_por_termo(db, semente["termo"])
-            if medicamento is None:
-                print(f"Nenhum medicamento encontrado para '{semente['termo']}'.")
-                continue
+    for termo, uf in SEMENTES:
+        medicamento = buscar_medicamento_por_termo(db, termo)
+        if medicamento is None:
+            print(f"Nenhum medicamento encontrado para '{termo}'.")
+            continue
 
-            campo_pmc = PMC_POR_UF.get(semente["uf"], "pmc_18")
-            pmc = getattr(medicamento, campo_pmc)
+        pmc = resolver_pmc(medicamento, uf).valor
+        if pmc is None:
+            print(f"PMC ausente para {medicamento.produto}/{uf}, pulando seed.")
+            continue
 
-            if pmc is None:
-                print(
-                    f"PMC ausente para {medicamento.produto}/{semente['uf']}, pulando seed."
-                )
-                continue
-
-            ja_existe = (
-                db.query(HistoricoPreco)
-                .filter(
-                    HistoricoPreco.medicamento_id == medicamento.id,
-                    HistoricoPreco.uf == semente["uf"],
-                )
-                .first()
+        ja_existe = (
+            db.query(HistoricoPreco)
+            .filter(
+                HistoricoPreco.medicamento_id == medicamento.id,
+                HistoricoPreco.uf == uf,
             )
-            if ja_existe:
-                print(f"Seed ja existe para {medicamento.produto}/{semente['uf']}, pulando.")
-                continue
+            .first()
+        )
+        if ja_existe:
+            print(f"Seed ja existe para {medicamento.produto}/{uf}, pulando.")
+            continue
 
-            for registro in semente["registros"]:
-                if "preco" in registro:
-                    preco_final = registro["preco"]
-                else:
-                    preco_final = calcular_preco(Decimal(pmc), registro["multiplicador"])
-
-                historico = HistoricoPreco(
+        for fonte, tipo_fonte, dias_atras, fator in REGISTROS:
+            db.add(
+                HistoricoPreco(
                     medicamento_id=medicamento.id,
-                    preco=preco_final,
+                    preco=calcular_preco(Decimal(pmc), fator),
                     pmc=pmc,
-                    uf=semente["uf"],
-                    fonte=registro["fonte"],
-                    tipo_fonte=registro["tipo_fonte"],
-                    data_coleta=(
-                        datetime.now(UTC).replace(tzinfo=None)
-                        - timedelta(days=registro["dias_atras"])
-                    ),
-                    observacao=registro["observacao"],
+                    uf=uf,
+                    fonte=fonte,
+                    tipo_fonte=tipo_fonte,
+                    data_coleta=agora - timedelta(days=dias_atras),
+                    observacao=OBSERVACAO,
+                    demonstrativo=True,
                 )
-                db.add(historico)
-                inseridos += 1
-
-            print(
-                f"Historico demonstrativo preparado para {medicamento.produto} "
-                f"(id={medicamento.id}, uf={semente['uf']})."
             )
+            inseridos += 1
 
-        db.commit()
-        print(f"Seed concluido com {inseridos} registros inseridos.")
-    finally:
-        db.close()
+        print(f"Historico demonstrativo: {medicamento.produto} (id={medicamento.id}, uf={uf}).")
+
+    db.commit()
+    return inseridos
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Popula precos ficticios de demonstracao")
+    parser.add_argument(
+        "--recriar",
+        action="store_true",
+        help="apaga e recria os registros demonstrativos (nao afeta precos reais)",
+    )
+    args = parser.parse_args()
+
+    with SessionLocal() as db:
+        print(f"Seed concluido com {popular(db, args.recriar)} registros inseridos.")
 
 
 if __name__ == "__main__":

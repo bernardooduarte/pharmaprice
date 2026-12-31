@@ -1,0 +1,7 @@
+target-version = "py312"
+line-length = 110
+
+[lint]
+select = ["E4", "E7", "E9", "F", "B"]
+# Depends() e Query() em valores padrão são o uso normal do FastAPI.
+ignore = ["B008"]

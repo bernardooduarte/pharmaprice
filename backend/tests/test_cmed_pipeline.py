@@ -6,14 +6,10 @@ sem depender do banco de dados ou da URL da ANVISA.
 """
 import pytest
 from decimal import Decimal
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import MagicMock, AsyncMock
 import openpyxl
 from io import BytesIO
 
-
-import sys
-import os
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from app.cmed.pipeline import (
     parsear_xlsx,
@@ -23,10 +19,29 @@ from app.cmed.pipeline import (
     localizar_url_xlsx_atual,
     HEADER_ROW,
     COLUMN_MAP,
+    LayoutCmedInvalido,
+    _montar_mapa_colunas,
 )
 
 
-def criar_xlsx_minimo(linhas_dados: list[tuple]) -> bytes:
+ALIQUOTAS = ("12", "17", "17,5", "18", "19", "19,5", "20", "20,5", "21", "22", "22,5", "23")
+
+# Titulos copiados da lista PMC de 24/12/2026.
+CABECALHO_REAL = [
+    "SUBSTÂNCIA", "CNPJ", "LABORATÓRIO", "CÓDIGO GGREM", "REGISTRO", "EAN 1", "EAN 2",
+    "EAN 3", "PRODUTO", "APRESENTAÇÃO", "CLASSE TERAPÊUTICA",
+    "TIPO DE PRODUTO (STATUS DO PRODUTO)", "REGIME DE PREÇO",
+    "PF Sem Impostos", "PF 0%",
+    *(f"PF {a} %{alc}" for a in ALIQUOTAS for alc in ("", "  ALC")),
+    "PMC Sem Impostos", "PMC 0 %",
+    *(f"PMC {a} %{alc}" for a in ALIQUOTAS for alc in ("", "  ALC")),
+    "RESTRIÇÃO HOSPITALAR", "CAP", "CONFAZ 87", "ICMS 0%", "ANÁLISE RECURSAL",
+    "LISTA DE CONCESSÃO DE CRÉDITO TRIBUTÁRIO (PIS/COFINS)", "COMERCIALIZAÇÃO 2025",
+    "TARJA", "DESTINAÇÃO COMERCIAL\xa0",
+]
+
+
+def criar_xlsx_minimo(linhas_dados: list[tuple], cabecalho: list[str] | None = None) -> bytes:
     """
     Cria um XLSX mínimo com cabeçalho na linha HEADER_ROW e dados logo após.
     Útil para testes sem depender do arquivo real da ANVISA.
@@ -37,10 +52,7 @@ def criar_xlsx_minimo(linhas_dados: list[tuple]) -> bytes:
     ws.cell(row=1, column=1, value="Secretaria Executiva - CMED")
     ws.cell(row=3, column=1, value="Publicada em 10/06/2026 13h30min.")
 
-    headers = [None] * 74
-    for col_idx, field in COLUMN_MAP.items():
-        headers[col_idx] = field.upper()
-    for j, h in enumerate(headers):
+    for j, h in enumerate(cabecalho or CABECALHO_REAL):
         ws.cell(row=HEADER_ROW, column=j + 1, value=h)
 
     for i, linha in enumerate(linhas_dados):
@@ -228,6 +240,53 @@ class TestParsearXlsx:
         substancias = {m["substancia"] for m in medicamentos}
         assert "DIPIRONA" in substancias
         assert "IBUPROFENO" in substancias
+
+
+class TestColunasDeAliquota:
+    def test_titulos_reais_batem_com_o_layout_documentado(self):
+        assert len(CABECALHO_REAL) == 74
+        assert _montar_mapa_colunas(tuple(CABECALHO_REAL)) == COLUMN_MAP
+
+    def test_importa_todas_as_aliquotas_sem_confundir_com_alc(self):
+        linha = list(linha_medicamento_valida())
+        for i, titulo in enumerate(CABECALHO_REAL):
+            if titulo.startswith("PMC") and "Sem" not in titulo:
+                aliquota = titulo.split()[1]
+                linha[i] = "999,99" if "ALC" in titulo else f"1{aliquota.zfill(2)}"
+
+        medicamentos, _ = parsear_xlsx(criar_xlsx_minimo([tuple(linha)]))
+
+        lidos = {c: v for c, v in medicamentos[0].items()
+                 if c.startswith("pmc_") and c != "pmc_sem_impostos"}
+        assert lidos == {
+            "pmc_0": 100, "pmc_12": 112, "pmc_17": 117, "pmc_17_5": Decimal("117.5"),
+            "pmc_18": 118, "pmc_19": 119, "pmc_19_5": Decimal("119.5"), "pmc_20": 120,
+            "pmc_20_5": Decimal("120.5"), "pmc_21": 121, "pmc_22": 122,
+            "pmc_22_5": Decimal("122.5"), "pmc_23": 123,
+        }
+
+    def test_coluna_nova_no_meio_nao_desloca_os_precos(self):
+        linha = list(linha_medicamento_valida(pmc_18="25,99"))
+        cabecalho = CABECALHO_REAL.copy()
+        cabecalho.insert(41, "PMC 7 %")
+        linha.insert(41, "1,11")
+
+        medicamentos, _ = parsear_xlsx(criar_xlsx_minimo([tuple(linha)], cabecalho))
+
+        assert medicamentos[0]["pmc_18"] == Decimal("25.99")
+
+    def test_planilha_sem_coluna_de_aliquota_e_recusada(self):
+        cabecalho = ["OUTRA" if t == "PMC 18 %" else t for t in CABECALHO_REAL]
+        with pytest.raises(LayoutCmedInvalido, match="pmc_18"):
+            parsear_xlsx(criar_xlsx_minimo([linha_medicamento_valida()], cabecalho))
+
+    def test_planilha_sem_cabecalho_e_recusada(self):
+        with pytest.raises(LayoutCmedInvalido):
+            parsear_xlsx(criar_xlsx_minimo([], ["X"] * 74))
+
+    def test_preco_de_item_isento_tem_asterisco(self):
+        """Regressao: '13441,96*' virava None e o medicamento ficava sem preco."""
+        assert _parse_decimal("13441,96*") == Decimal("13441.96")
 
 
 class TestLocalizarUrlXlsxAtual:
