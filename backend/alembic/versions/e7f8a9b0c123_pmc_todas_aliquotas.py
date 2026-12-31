@@ -31,11 +31,20 @@ def upgrade() -> None:
         sa.Column("demonstrativo", sa.Boolean(), nullable=False, server_default=sa.true()),
     )
     # O PMC gravado no historico usou o mapa antigo de UF, que estava errado. Nulo faz a
-    # comparacao usar o PMC atual do medicamento.
+    # comparacao usar o PMC atual do medicamento. O valor antigo fica guardado para o downgrade.
+    op.execute(
+        "CREATE TABLE historico_precos_pmc_anterior AS "
+        "SELECT id, pmc FROM historico_precos WHERE pmc IS NOT NULL"
+    )
     op.execute("UPDATE historico_precos SET pmc = NULL")
 
 
 def downgrade() -> None:
+    op.execute(
+        "UPDATE historico_precos h SET pmc = a.pmc "
+        "FROM historico_precos_pmc_anterior a WHERE a.id = h.id"
+    )
+    op.drop_table("historico_precos_pmc_anterior")
     op.drop_column("historico_precos", "demonstrativo")
     for coluna in reversed(NOVAS_COLUNAS):
         op.drop_column("medicamentos", coluna)
