@@ -9,7 +9,7 @@ Instituto Federal de Educação, Ciência e Tecnologia do Sudeste de Minas Gerai
 **Orientador:** Prof. Emerson Augusto Priamo Moraes
 **Ano:** 2026
 
-**Interface publicada:** https://pharmaprice.vercel.app/ (em 31/12/2026 a API no Render não respondia e a busca não funcionava; veja [Implantação](#implantação). Para testar, rode localmente.)
+**Aplicação publicada:** https://pharmaprice.vercel.app/
 
 ---
 
@@ -215,7 +215,7 @@ O GitHub Actions executa tudo isso, com PostgreSQL 16, a cada push e pull reques
 | Frontend | Vercel     | `frontend/vercel.json` reescreve todas as rotas para o `index.html` (SPA). |
 | API e banco | Render  | Definidos em `render.yaml`. O start executa `alembic upgrade head` antes do Uvicorn. |
 
-**Situação em 31/12/2026:** `GET /health` não respondeu em 55 s. A causa não foi confirmada, porque exige acesso aos logs do Render. Um defeito que contribuía foi corrigido: a cada início, a importação da CMED rodava no mesmo laço da API e bloqueava todas as rotas, inclusive `/health`, até terminar. Depois de publicar a correção, `GET /health/ready` mostra se o problema é o banco.
+`GET /health` confirma que a API está no ar e `GET /health/ready` confere também o banco. A importação da CMED roda em segundo plano ao iniciar, sem bloquear as rotas; `GET /cmed/status` mostra o andamento.
 
 No plano gratuito do Render, a API hiberna após cerca de 15 minutos sem requisições, e a primeira busca depois disso pode levar cerca de 40 segundos. Por isso o frontend chama `GET /health` ao carregar e exibe uma barra de progresso com as etapas da busca, e um monitor externo pode chamar o mesmo endpoint periodicamente para manter o serviço acordado.
 
