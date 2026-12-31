@@ -9,7 +9,7 @@ Instituto Federal de Educação, Ciência e Tecnologia do Sudeste de Minas Gerai
 **Orientador:** Prof. Emerson Augusto Priamo Moraes
 **Ano:** 2026
 
-**Aplicação publicada:** https://pharmaprice.vercel.app/
+**Interface publicada:** https://pharmaprice.vercel.app/ (em 31/12/2026 a API no Render não respondia e a busca não funcionava; veja [Implantação](#implantação). Para testar, rode localmente.)
 
 ---
 
@@ -19,21 +19,28 @@ O PharmaPrice é um sistema web responsivo que integra dados regulatórios da CM
 
 O principal diferencial do sistema é tornar visível o teto regulatório da CMED no momento da decisão de compra — algo que plataformas comerciais existentes como Consulta Remédios e CliqueFarma não fazem explicitamente.
 
-Este repositório contém a **implementação do protótipo funcional** desenvolvida no TCC2. O modelo conceitual completo foi apresentado, aceito e publicado nos anais do XII Congresso Internacional em Tecnologia e Organização da Informação (TOI 2026), disponíveis nos links da seção [Publicações](#publicações).
+O trabalho teve duas etapas:
 
-> **Aviso:** os preços coletados exibidos nas telas de detalhes e no gráfico de evolução são **dados fictícios de demonstração**, inseridos por script. O PMC, por outro lado, vem da planilha oficial da CMED.
+| Etapa | Entrega |
+| ----- | ------- |
+| **TCC I** | Modelo conceitual do sistema |
+| **TCC II** | Protótipo funcional: o código deste repositório |
+
+Os trabalhos apresentados em congresso estão em [Publicações](#publicações).
+
+> **Aviso:** os preços de farmácia são **fictícios**, assim como os nomes das farmácias. São inseridos por script e aparecem na interface com o selo "Simulado". O PMC vem da planilha oficial da CMED.
 
 ---
 
 ## Telas
 
-As capturas abaixo estão em [`docs/screenshots/`](docs/screenshots/).
+As capturas são da versão apresentada no TCC II, anterior aos avisos de preço simulado e à correção do PMC por UF. Elas estão em [`docs/screenshots/`](docs/screenshots/).
 
 | Home | Resultados da busca |
 | :---: | :---: |
 | ![Home](docs/screenshots/figura3-home.png) | ![Resultados](docs/screenshots/figura4-resultados.png) |
 
-| Detalhes do medicamento (PMC × preços coletados) | Evolução dos preços |
+| Detalhes do medicamento (PMC × preços simulados) | Evolução dos preços |
 | :---: | :---: |
 | ![Detalhes](docs/screenshots/figura5-detalhes.png) | ![Gráfico](docs/screenshots/figura6-historico.png) |
 
@@ -43,13 +50,13 @@ As capturas abaixo estão em [`docs/screenshots/`](docs/screenshots/).
 
 | Camada          | Tecnologia                | Versão                          |
 | --------------- | ------------------------- | ------------------------------- |
-| Backend         | Python + FastAPI          | 3.12 / 0.115                    |
+| Backend         | Python + FastAPI          | 3.12 / 0.170                    |
 | Banco de dados  | PostgreSQL + pg_trgm      | 16                              |
 | ORM             | SQLAlchemy + Alembic      | 2.0 / 1.13                      |
 | Leitura da CMED | openpyxl + httpx          | 3.1 / 0.27                      |
 | Frontend        | React + Vite + TypeScript | 19 / 8 / 6.0                    |
 | Visualização    | Recharts                  | 3.9                             |
-| Testes          | pytest + pytest-cov       | 8.3 / 5.0                       |
+| Testes          | pytest e Vitest           | 9.2 / 5.1                       |
 | Containerização | Docker + Docker Compose   | PostgreSQL local                |
 | Implantação     | Vercel (frontend) e Render (API + banco) | —                |
 
@@ -118,7 +125,9 @@ Na raiz do projeto:
 docker compose up -d db
 ```
 
-O banco sobe na porta `5434` (configurável em `docker-compose.yml`), com usuário, senha e banco `pharmaprice`.
+Antes, copie `env.example` para `.env` e defina `POSTGRES_PASSWORD`. O banco sobe na porta `5434`, com usuário e banco `pharmaprice`.
+
+> Se você já tinha o volume criado, o PostgreSQL mantém a senha antiga: use-a no `.env`.
 
 ### 2. Backend
 
@@ -128,16 +137,17 @@ python -m venv venv
 source venv/bin/activate        # Linux/macOS
 # venv\Scripts\activate         # Windows
 
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
+cp .env.example .env            # ajuste a senha em DATABASE_URL
 alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
 - API: http://localhost:8000
 - Swagger: http://localhost:8000/docs
-- Variáveis de ambiente: copie `backend/.env.example` para `backend/.env` e ajuste, se necessário.
+- `DATABASE_URL` é obrigatória. As demais variáveis estão explicadas em `backend/.env.example`.
 
-**Importação dos dados da CMED.** Por padrão (`CMED_AUTO_SYNC=true`), o backend baixa a planilha mais recente do site da CMED e sincroniza o banco em segundo plano a cada inicialização, sem bloquear a API. O andamento pode ser consultado em `GET /cmed/status`. A primeira sincronização leva alguns minutos, e a busca só retorna resultados depois que ela termina.
+**Importação dos dados da CMED.** Por padrão (`CMED_AUTO_SYNC=true`), o backend baixa a planilha mais recente do site da CMED e sincroniza o banco em segundo plano ao iniciar, sem bloquear a API. Se a lista publicada já estiver no banco, nada é baixado de novo. O andamento pode ser consultado em `GET /cmed/status`. A primeira sincronização leva alguns minutos, e a busca só retorna resultados depois que ela termina.
 
 Para importar manualmente a partir de um arquivo local (com `CMED_AUTO_SYNC=false`, por exemplo):
 
@@ -173,18 +183,28 @@ cd backend
 python -m app.scripts.seed_historico_precos
 ```
 
-O script é idempotente: não duplica registros se for executado novamente.
+O script não duplica registros. Para trocar os demonstrativos antigos pelos atuais, use `--recriar`; preços reais não são afetados.
 
 ### 5. Testes e qualidade
 
 ```bash
 cd backend
-pytest --cov=app tests/ --cov-report=term-missing
+ruff check .
+pytest --cov=app
 
 cd ../frontend
 npm run lint
+npm test
 npm run build
 ```
+
+Os testes de integração (migrações, UPSERT, busca com `pg_trgm` e seed) só rodam com `TEST_DATABASE_URL` definida. Use um banco descartável com nome terminado em `_test`: o conteúdo é apagado.
+
+```bash
+TEST_DATABASE_URL=postgresql+psycopg://usuario:senha@localhost:5432/pharmaprice_test pytest
+```
+
+O GitHub Actions executa tudo isso, com PostgreSQL 16, a cada push e pull request (`.github/workflows/ci.yml`).
 
 ---
 
@@ -195,6 +215,8 @@ npm run build
 | Frontend | Vercel     | `frontend/vercel.json` reescreve todas as rotas para o `index.html` (SPA). |
 | API e banco | Render  | Definidos em `render.yaml`. O start executa `alembic upgrade head` antes do Uvicorn. |
 
+**Situação em 31/12/2026:** `GET /health` não respondeu em 55 s. A causa não foi confirmada, porque exige acesso aos logs do Render. Um defeito que contribuía foi corrigido: a cada início, a importação da CMED rodava no mesmo laço da API e bloqueava todas as rotas, inclusive `/health`, até terminar. Depois de publicar a correção, `GET /health/ready` mostra se o problema é o banco.
+
 No plano gratuito do Render, a API hiberna após cerca de 15 minutos sem requisições, e a primeira busca depois disso pode levar cerca de 40 segundos. Por isso o frontend chama `GET /health` ao carregar e exibe uma barra de progresso com as etapas da busca, e um monitor externo pode chamar o mesmo endpoint periodicamente para manter o serviço acordado.
 
 ---
@@ -204,15 +226,40 @@ No plano gratuito do Render, a API hiberna após cerca de 15 minutos sem requisi
 | Método | Rota | Descrição |
 |--------|------|-----------|
 | `GET` | `/health` | Verificação leve de disponibilidade (sem acesso ao banco) |
+| `GET` | `/health/ready` | Disponibilidade incluindo o banco (503 se indisponível) |
 | `GET` | `/cmed/status` | Data de publicação da CMED e estado da sincronização automática |
 | `GET` | `/medicamentos/?q=&uf=` | Busca fuzzy por nome ou princípio ativo, com PMC por UF |
 | `GET` | `/medicamentos/{id}` | Detalhe completo do medicamento |
-| `GET` | `/medicamentos/{id}/historico-precos?uf=` | Histórico de preços coletados |
-| `POST` | `/medicamentos/{id}/historico-precos` | Inserção de novo registro de preço |
-| `GET` | `/medicamentos/{id}/comparacao-precos?uf=` | Comparação entre preço coletado e PMC |
+| `GET` | `/medicamentos/{id}/historico-precos?uf=` | Histórico de preços (campo `demonstrativo` indica os fictícios) |
+| `POST` | `/medicamentos/{id}/historico-precos` | Inserção de preço. Exige `Authorization: Bearer <ADMIN_API_TOKEN>`; sem o token configurado no servidor, fica desativada |
+| `GET` | `/medicamentos/{id}/comparacao-precos?uf=` | Comparação entre preço registrado e PMC |
 | `GET` | `/medicamentos/{id}/equivalentes?uf=` | Medicamentos com a mesma substância ativa |
 
 Todas as respostas incluem o cabeçalho `Server-Timing` com o tempo de processamento, e as requisições são registradas em log com sua duração.
+
+---
+
+## PMC por estado
+
+A CMED publica o PMC em 13 alíquotas de ICMS (0% a 23%), mas não diz qual vale em cada estado. A associação está em [`backend/app/cmed/aliquotas.py`](backend/app/cmed/aliquotas.py), com base legal, fonte oficial e data da consulta (31/12/2026) para cada UF.
+
+| Alíquota | UFs |
+| -------- | --- |
+| 17% | DF (específica de medicamentos), ES, MT, RS, SC |
+| 18% | AP, MG, SP (genéricos em MG e SP: 12%) |
+| 19% | AC, GO, PA |
+| 19,5% | PR, RO |
+| 20% | AM, CE, PB, RN, RR, TO |
+| 20,5% | AL, BA, PE |
+| 22,5% | PI |
+| **Não confirmada** | MA, MS, RJ, SE: o sistema informa que não há PMC confirmado |
+
+Regras aplicadas:
+
+- Item marcado como isento de ICMS pela CMED usa o PMC de 0%.
+- Item de restrição hospitalar não tem PMC.
+- Vale a alíquota nominal, o mesmo critério da CMED. Reduções de base, isenções estaduais específicas e Áreas de Livre Comércio (colunas "ALC") não são consideradas.
+- As alíquotas mudam por lei estadual: revise a tabela periodicamente.
 
 ---
 
@@ -222,9 +269,9 @@ Todas as respostas incluem o cabeçalho `Server-Timing` com o tempo de processam
 
 - [x] Pipeline de importação e normalização da tabela CMED/ANVISA, manual e automático, compatível com os dois layouts da planilha
 - [x] Busca de medicamento por nome comercial ou princípio ativo (busca fuzzy com pg_trgm e índices GIN)
-- [x] PMC dinâmico por UF — todas as 27 unidades federativas
+- [x] PMC por UF com fonte oficial: 23 unidades federativas confirmadas e 4 sinalizadas como não confirmadas
 - [x] Histórico de preços por medicamento e UF com dados demonstrativos
-- [x] Comparação explícita entre preço coletado e PMC (valor e percentual)
+- [x] Comparação explícita entre preço registrado e PMC (valor e percentual)
 - [x] Equivalentes: medicamentos com a mesma substância ativa (genérico, similar, referência)
 - [x] API REST documentada (FastAPI + Swagger automático), com `/health` e medição de tempo das requisições
 - [x] Frontend — fluxo principal: Home → Resultados → Detalhes
@@ -237,9 +284,9 @@ Todas as respostas incluem o cabeçalho `Server-Timing` com o tempo de processam
 - [x] Chips de buscas recentes na Home
 - [x] Configurações de usuário com persistência local (UF, raio, preferências de tipo)
 - [x] Design responsivo baseado em protótipo Figma
-- [x] Testes automatizados do backend: 39 testes, 73% de cobertura na versão atual (71% na versão medida no artigo)
+- [x] Testes automatizados do backend (127, sendo 7 com PostgreSQL real) e do frontend (5); na versão medida no artigo eram 39, com 71% de cobertura
 - [x] Variável de ambiente para URL da API (`VITE_API_URL`)
-- [x] Implantação em produção (Vercel + Render)
+- [x] Configuração de implantação (Vercel + Render)
 
 ### Pendente / Trabalhos futuros
 
@@ -250,16 +297,24 @@ Todas as respostas incluem o cabeçalho `Server-Timing` com o tempo de processam
 - [ ] Mapeamento de convênios de desconto por farmácia
 - [ ] Monitoramento de preços com alertas ao usuário
 - [ ] Equivalência considerando concentração e apresentação
-- [ ] Testes automatizados do frontend e da sincronização automática
+- [ ] Ampliar os testes do frontend e da sincronização automática
 - [ ] Validação empírica com usuários reais (usabilidade e acurácia)
 
 ---
 
 ## Publicações
 
-### Anais do TOI 2026
+### CNEG 2026: artigo apresentado e publicado
 
-O modelo conceitual do PharmaPrice (TCC I) foi publicado nos anais do **XII Congresso Internacional em Tecnologia e Organização da Informação (TOI 2026)**:
+> DUARTE, B. O.; MORAES, E. A. P. PharmaPrice: transparência regulatória e inteligência artificial explicável na comparação de preços de medicamentos. In: **XX CNEG e XII INOVARSE**, Rio de Janeiro, 2026.
+
+DOI informado nos anais: `10.14488/cneg2026_cneg_pt_093_0741_23633`. Em 31/12/2026 ele ainda não abria em doi.org.
+
+O artigo discute IA explicável como proposta; este protótipo não tem IA implementada.
+
+### TOI 2026: resumo apresentado remotamente
+
+Resumo apresentado de forma remota no **XII Congresso Internacional em Tecnologia e Organização da Informação (TOI 2026)**:
 
 - Página do trabalho nos anais: https://doity.com.br/anais/toi2026/trabalho/521740
 - Registro no Zenodo: https://zenodo.org/records/23099458 (DOI: [10.5281/zenodo.23099458](https://doi.org/10.5281/zenodo.23099458))
