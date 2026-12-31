@@ -245,20 +245,24 @@ A CMED publica o PMC em 13 alíquotas de ICMS (0% a 23%), mas não diz qual vale
 
 | Alíquota | UFs |
 | -------- | --- |
-| 17% | DF (específica de medicamentos), ES, MT, RS, SC |
+| 17% | DF (específica de medicamentos), ES, MS (19% a partir de 11/03/2027), MT, RS, SC |
 | 18% | AP, MG, SP (genéricos em MG e SP: 12%) |
-| 19% | AC, GO, PA |
+| 19% | AC, GO, PA, SE (20,5% a partir de 01/04/2027) |
 | 19,5% | PR, RO |
 | 20% | AM, CE, PB, RN, RR, TO |
 | 20,5% | AL, BA, PE |
+| 22% | RJ (20% + 2% do FECP) |
 | 22,5% | PI |
-| **Não confirmada** | MA, MS, RJ, SE: o sistema informa que não há PMC confirmado |
+| 23% | MA |
 
 Regras aplicadas:
 
 - Item marcado como isento de ICMS pela CMED usa o PMC de 0%.
 - Item de restrição hospitalar não tem PMC.
 - Vale a alíquota nominal, o mesmo critério da CMED. Reduções de base, isenções estaduais específicas e Áreas de Livre Comércio (colunas "ALC") não são consideradas.
+- Mudança já publicada em lei fica cadastrada com a data de início e entra em vigor sozinha.
+- No RJ, os medicamentos excepcionais (Portaria MS 1.318/2002) não pagam os 2% do FECP, mas a lista da CMED não os identifica: para eles, o PMC exibido pode ficar acima do correto.
+- UF sem fonte oficial suficiente fica sem PMC, com o motivo na tela. Hoje não há nenhuma nessa situação.
 - As alíquotas mudam por lei estadual: revise a tabela periodicamente.
 
 ---
@@ -269,7 +273,7 @@ Regras aplicadas:
 
 - [x] Pipeline de importação e normalização da tabela CMED/ANVISA, manual e automático, compatível com os dois layouts da planilha
 - [x] Busca de medicamento por nome comercial ou princípio ativo (busca fuzzy com pg_trgm e índices GIN)
-- [x] PMC por UF com fonte oficial: 23 unidades federativas confirmadas e 4 sinalizadas como não confirmadas
+- [x] PMC por UF com base legal citada para as 27 unidades federativas
 - [x] Histórico de preços por medicamento e UF com dados demonstrativos
 - [x] Comparação explícita entre preço registrado e PMC (valor e percentual)
 - [x] Equivalentes: medicamentos com a mesma substância ativa (genérico, similar, referência)
@@ -284,7 +288,7 @@ Regras aplicadas:
 - [x] Chips de buscas recentes na Home
 - [x] Configurações de usuário com persistência local (UF, raio, preferências de tipo)
 - [x] Design responsivo baseado em protótipo Figma
-- [x] Testes automatizados do backend (127, sendo 7 com PostgreSQL real) e do frontend (5); na versão medida no artigo eram 39, com 71% de cobertura
+- [x] Testes automatizados do backend (132, sendo 7 com PostgreSQL real) e do frontend (5); na versão medida no artigo eram 39, com 71% de cobertura
 - [x] Variável de ambiente para URL da API (`VITE_API_URL`)
 - [x] Configuração de implantação (Vercel + Render)
 

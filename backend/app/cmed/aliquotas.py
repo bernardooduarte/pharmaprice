@@ -12,13 +12,14 @@ creditos presumidos e isencoes estaduais especificas nao sao modelados.
 UF sem confirmacao em fonte oficial fica com ``aliquota=None``: o sistema informa que
 nao ha PMC confirmado, em vez de exibir um teto possivelmente errado.
 """
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from enum import StrEnum
 from typing import Optional
 
 CONSULTADO_EM = date(2026, 12, 31)
+HORARIO_DE_BRASILIA = timezone(timedelta(hours=-3))
 
 PORTAL_DIFAL = "https://dfe-portal.svrs.rs.gov.br/Difal/aliquotas"
 LISTA_CMED = "https://www.gov.br/anvisa/pt-br/assuntos/medicamentos/cmed/precos"
@@ -49,12 +50,34 @@ class StatusPmc(StrEnum):
 
 
 @dataclass(frozen=True)
+class MudancaIcms:
+    """Aliquota ja publicada em lei que so passa a valer em ``inicio``."""
+
+    inicio: date
+    aliquota: Decimal
+    base_legal: str
+    fonte_url: str
+
+
+@dataclass(frozen=True)
 class RegraIcms:
     aliquota: Optional[Decimal]
     base_legal: str
     fonte_url: str
     aliquota_generico: Optional[Decimal] = None
     observacao: Optional[str] = None
+    mudanca: Optional[MudancaIcms] = None
+
+    def vigente_em(self, dia: date) -> "RegraIcms":
+        if self.mudanca is None or dia < self.mudanca.inicio:
+            return self
+        return replace(
+            self,
+            aliquota=self.mudanca.aliquota,
+            base_legal=self.mudanca.base_legal,
+            fonte_url=self.mudanca.fonte_url,
+            mudanca=None,
+        )
 
 
 def _regra(aliquota: str, base_legal: str, fonte_url: str, **extra) -> RegraIcms:
@@ -93,11 +116,10 @@ REGRAS_ICMS: dict[str, RegraIcms] = {
     ),
     "ES": _regra("17", "Lei 7.000/2001, art. 20, I", PORTAL_DIFAL),
     "GO": _regra("19", "Lei 11.651/1991, art. 27, I (red. Lei 22.460/2023)", PORTAL_DIFAL),
-    "MA": RegraIcms(
-        None,
-        "Lei 7.799/2002, art. 23",
-        PORTAL_DIFAL,
-        observacao="Fontes oficiais divergem (22% e 23%) e o texto vigente nao foi localizado.",
+    "MA": _regra(
+        "23",
+        "Lei 7.799/2002, art. 23, III, a (red. Lei 12.426/2024)",
+        "https://noticias.stf.jus.br/postsnoticias/stf-afasta-aliquota-maior-de-icms-sobre-energia-eletrica-e-servicos-de-comunicacao-no-maranhao/",
     ),
     "MG": _regra(
         "18",
@@ -105,11 +127,16 @@ REGRAS_ICMS: dict[str, RegraIcms] = {
         "https://www.fazenda.mg.gov.br/empresas/legislacao_tributaria/ricms2023/sumario2023.html",
         aliquota_generico=Decimal("12"),
     ),
-    "MS": RegraIcms(
-        None,
-        "Lei 1.810/1997",
-        "https://al.ms.gov.br/Noticias/146116/projeto-altera-aliquota-do-icms-reduz-multas-e-preve-isencao-de-taxas-estaduais",
-        observacao="Era 17%; o PL 174/2026 eleva para 19% e a vigencia nao foi confirmada.",
+    "MS": _regra(
+        "17",
+        "Lei 1.810/1997, art. 41, III",
+        PORTAL_DIFAL,
+        mudanca=MudancaIcms(
+            date(2027, 3, 11),
+            Decimal("19"),
+            "Lei 1.810/1997, art. 41, III (red. Lei 6.666/2026)",
+            "https://assets.imprensaoficial.ms.gov.br/public/prd/Diario%20Oficial/2026/12/11/DO12357_11_12_2026.pdf",
+        ),
     ),
     "MT": _regra("17", "Lei 7.098/1998, art. 14, I, a", PORTAL_DIFAL),
     "PA": _regra(
@@ -130,12 +157,12 @@ REGRAS_ICMS: dict[str, RegraIcms] = {
         "Lei 11.580/1996, art. 14, VIII (red. Lei 21.850/2023)",
         "https://www.sefanet.pr.gov.br/dados/SEFADOCUMENTOS/107202321850.pdf",
     ),
-    "RJ": RegraIcms(
-        None,
-        "Lei 2.657/1996, art. 14, I (red. Lei 10.253/2023); LC 210/2023 (FECP)",
-        "https://portal.fazenda.rj.gov.br/icms/fecp/",
-        observacao="A regra geral e 20%, mas nao foi confirmado se os 2% do FECP incidem "
-        "sobre medicamentos (20% ou 22%).",
+    "RJ": _regra(
+        "22",
+        "Lei 2.657/1996, art. 14, I (20%) e LC 210/2023, art. 2, I (FECP, 2%)",
+        "https://legislacao.fazenda.rj.gov.br/lei-complementar-no-210-de-21-de-julho-de-2023/",
+        observacao="Os medicamentos excepcionais da Portaria MS 1.318/2002 nao pagam os 2% "
+        "do FECP; a lista da CMED nao os identifica.",
     ),
     "RN": _regra(
         "20",
@@ -159,11 +186,17 @@ REGRAS_ICMS: dict[str, RegraIcms] = {
         "Lei 10.297/1996, art. 19, I",
         "https://leis.alesc.sc.gov.br/ato-normativo/11810/compilado",
     ),
-    "SE": RegraIcms(
-        None,
-        "Lei 3.796/1996, art. 18",
-        "https://al.se.leg.br/aprovado-projeto-que-atualiza-aliquota-geral-do-icms-em-sergipe/",
-        observacao="Era 19%; o PL 246/2026 atualiza para 20,5% e a vigencia nao foi confirmada.",
+    "SE": _regra(
+        "19",
+        "Lei 3.796/1996, art. 18, I, j (red. Lei 9.176/2023)",
+        PORTAL_DIFAL,
+        observacao="O adicional do FECOEP nao se aplica a medicamentos de uso humano.",
+        mudanca=MudancaIcms(
+            date(2027, 4, 1),
+            Decimal("20.5"),
+            "Lei 3.796/1996, art. 18, I, j (red. Lei 10.084/2026)",
+            "https://iose.se.gov.br/apifront/portal/edicoes/publicacoes_ver_conteudo/359072",
+        ),
     ),
     "SP": _regra(
         "18",
@@ -194,9 +227,10 @@ def _eh_generico(tipo_produto: Optional[str]) -> bool:
     return (tipo_produto or "").strip().lower() in ("genérico", "generico")
 
 
-def resolver_pmc(medicamento, uf: str) -> ResultadoPmc:
-    """PMC aplicavel ao medicamento na UF. Levanta KeyError se a UF nao existir."""
-    regra = REGRAS_ICMS[uf.upper()]
+def resolver_pmc(medicamento, uf: str, dia: Optional[date] = None) -> ResultadoPmc:
+    """PMC aplicavel na UF em ``dia`` (padrao: hoje). Levanta KeyError se a UF nao existir."""
+    dia = dia or datetime.now(HORARIO_DE_BRASILIA).date()
+    regra = REGRAS_ICMS[uf.upper()].vigente_em(dia)
 
     if medicamento.restricao_hospitalar:
         return ResultadoPmc(

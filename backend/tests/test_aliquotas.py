@@ -1,4 +1,5 @@
 """Regra de PMC por UF. Os valores esperados vem das fontes citadas em app/cmed/aliquotas.py."""
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -6,6 +7,7 @@ import pytest
 from app.cmed.aliquotas import (
     CAMPO_POR_ALIQUOTA,
     REGRAS_ICMS,
+    RegraIcms,
     StatusPmc,
     resolver_pmc,
 )
@@ -13,11 +15,11 @@ from app.db.models import Medicamento
 
 CONFIRMADAS = {
     "AC": "19", "AL": "20.5", "AM": "20", "AP": "18", "BA": "20.5", "CE": "20",
-    "DF": "17", "ES": "17", "GO": "19", "MG": "18", "MT": "17", "PA": "19",
-    "PB": "20", "PE": "20.5", "PI": "22.5", "PR": "19.5", "RN": "20", "RO": "19.5",
-    "RR": "20", "RS": "17", "SC": "17", "SP": "18", "TO": "20",
+    "DF": "17", "ES": "17", "GO": "19", "MA": "23", "MG": "18", "MS": "17", "MT": "17", "PA": "19",
+    "PB": "20", "PE": "20.5", "PI": "22.5", "PR": "19.5", "RJ": "22", "RN": "20", "RO": "19.5",
+    "RR": "20", "RS": "17", "SC": "17", "SE": "19", "SP": "18", "TO": "20",
 }
-NAO_CONFIRMADAS = {"MA", "MS", "RJ", "SE"}
+DIA_DA_CONSULTA = date(2026, 12, 31)
 
 
 def medicamento(**extra) -> Medicamento:
@@ -28,28 +30,46 @@ def medicamento(**extra) -> Medicamento:
 
 def test_tabela_cobre_as_27_ufs():
     assert len(REGRAS_ICMS) == 27
-    assert set(CONFIRMADAS) | NAO_CONFIRMADAS == set(REGRAS_ICMS)
+    assert set(CONFIRMADAS) == set(REGRAS_ICMS)
 
 
 @pytest.mark.parametrize("uf", sorted(REGRAS_ICMS))
 def test_toda_uf_tem_base_legal_e_fonte_oficial(uf):
     regra = REGRAS_ICMS[uf]
     assert regra.base_legal
-    assert any(d in regra.fonte_url for d in (".gov.br", ".leg.br")), regra.fonte_url
+    assert any(d in regra.fonte_url for d in (".gov.br", ".leg.br", ".jus.br")), regra.fonte_url
 
 
 @pytest.mark.parametrize("uf, aliquota", sorted(CONFIRMADAS.items()))
 def test_uf_confirmada_usa_a_coluna_da_sua_aliquota(uf, aliquota):
-    resultado = resolver_pmc(medicamento(), uf)
+    resultado = resolver_pmc(medicamento(), uf, DIA_DA_CONSULTA)
 
     assert resultado.status is StatusPmc.CONFIRMADO
     assert resultado.aliquota == Decimal(aliquota)
     assert resultado.valor == 100 + Decimal(aliquota)
 
 
-@pytest.mark.parametrize("uf", sorted(NAO_CONFIRMADAS))
-def test_uf_nao_confirmada_nao_devolve_preco(uf):
-    resultado = resolver_pmc(medicamento(), uf)
+@pytest.mark.parametrize(
+    "uf, dia, aliquota, lei",
+    [
+        ("MS", date(2027, 3, 10), "17", "1.810"),
+        ("MS", date(2027, 3, 11), "19", "6.666/2026"),
+        ("SE", date(2027, 3, 31), "19", "9.176/2023"),
+        ("SE", date(2027, 4, 1), "20.5", "10.084/2026"),
+    ],
+)
+def test_aliquota_muda_no_dia_em_que_a_lei_nova_passa_a_valer(uf, dia, aliquota, lei):
+    resultado = resolver_pmc(medicamento(), uf, dia)
+
+    assert resultado.aliquota == Decimal(aliquota)
+    assert resultado.valor == 100 + Decimal(aliquota)
+    assert lei in resultado.base_legal
+
+
+def test_uf_nao_confirmada_nao_devolve_preco(monkeypatch):
+    sem_fonte = RegraIcms(None, "Lei X", "https://exemplo.gov.br", observacao="Sem fonte.")
+    monkeypatch.setitem(REGRAS_ICMS, "RJ", sem_fonte)
+    resultado = resolver_pmc(medicamento(), "RJ")
 
     assert resultado.status is StatusPmc.ALIQUOTA_NAO_CONFIRMADA
     assert resultado.valor is None

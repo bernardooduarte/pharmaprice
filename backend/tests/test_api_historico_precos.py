@@ -8,6 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.cmed.aliquotas import REGRAS_ICMS, RegraIcms
 from app.core.config import settings
 from app.db.models import Base, HistoricoPreco, Medicamento
 from app.db.session import get_db
@@ -173,7 +174,8 @@ def test_get_comparacao_precos():
     assert payload["precos_encontrados"][0]["diferenca_valor"] == 1.0
 
 
-def test_comparacao_em_uf_nao_confirmada_nao_afirma_preco_acima_do_pmc():
+def test_comparacao_em_uf_nao_confirmada_nao_afirma_preco_acima_do_pmc(monkeypatch):
+    monkeypatch.setitem(REGRAS_ICMS, "RJ", RegraIcms(None, "Lei X", "https://exemplo.gov.br"))
     client, medicamento_id = configurar_cliente()
 
     payload = client.get(f"/medicamentos/{medicamento_id}/comparacao-precos?uf=RJ").json()
