@@ -1,15 +1,14 @@
-from pydantic import field_validator
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-DEFAULT_DATABASE_URL = (
-    "postgresql+psycopg://pharmaprice:pharmaprice@127.0.0.1:5434/pharmaprice"
-)
 
 
 class Settings(BaseSettings):
-    database_url: str = DEFAULT_DATABASE_URL
+    # Sem valor padrao: a senha do banco nao pode estar no codigo.
+    database_url: str
     cors_origins: str = "http://127.0.0.1:5173,http://localhost:5173"
     cmed_auto_sync: bool = True
+    # Vazio desativa as rotas de escrita.
+    admin_api_token: SecretStr = SecretStr("")
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -21,10 +20,11 @@ class Settings(BaseSettings):
     @classmethod
     def normalize_database_url(cls, value: str) -> str:
         if not value:
-            return DEFAULT_DATABASE_URL
+            raise ValueError("Defina DATABASE_URL (veja backend/.env.example)")
 
-        if value.startswith("postgresql://"):
-            return value.replace("postgresql://", "postgresql+psycopg://", 1)
+        for prefixo in ("postgresql://", "postgres://"):
+            if value.startswith(prefixo):
+                return value.replace(prefixo, "postgresql+psycopg://", 1)
 
         return value
 

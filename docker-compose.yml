@@ -5,10 +5,10 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: pharmaprice
-      POSTGRES_PASSWORD: pharmaprice
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copie env.example para .env e defina a senha}
       POSTGRES_DB: pharmaprice
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:

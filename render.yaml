@@ -5,6 +5,7 @@ services:
     rootDir: backend
     plan: free
     buildCommand: pip install -r requirements.txt
+    healthCheckPath: /health
     startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
     envVars:
       - key: DATABASE_URL
@@ -12,6 +13,9 @@ services:
           name: pharmaprice-db
           property: connectionString
       - key: CORS_ORIGINS
+        sync: false
+      # Sem este valor, a escrita de precos fica desativada.
+      - key: ADMIN_API_TOKEN
         sync: false
 
 databases:
