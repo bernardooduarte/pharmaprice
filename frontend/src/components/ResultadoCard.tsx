@@ -1,4 +1,5 @@
 import type { MedicamentoResultado } from '../services/api'
+import { RegraPmcInfo } from './RegraPmcInfo'
 
 type ResultadoCardProps = {
   medicamento: MedicamentoResultado
@@ -24,14 +25,15 @@ export function ResultadoCard({ medicamento }: ResultadoCardProps) {
           className={`pmc-disponivel-badge ${pmcDisponivel ? 'pmc-disponivel-badge--ok' : 'pmc-disponivel-badge--null'}`}
           title="Preço Máximo ao Consumidor — CMED"
         >
-          {pmcDisponivel ? 'PMC disponível' : 'PMC não publicado'}
+          {pmcDisponivel ? 'PMC disponível' : 'PMC não disponível'}
         </span>
         {pmcDisponivel && (
           <p className="resultado-card__pmc-valor">
             {medicamento.pmc!.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
           </p>
         )}
-        <p className="resultado-card__pmc-text">Preço Máximo ao Consumidor — CMED</p>
+        <p className="resultado-card__pmc-text">Preço Máximo ao Consumidor (CMED)</p>
+        <RegraPmcInfo regra={medicamento.regra_pmc} />
       </div>
 
       <dl className="resultado-card__details">

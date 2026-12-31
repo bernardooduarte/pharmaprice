@@ -24,7 +24,7 @@ export function SobrePage() {
         <article className="card">
           <h3 className="card-titulo">Dados e privacidade</h3>
           <p>
-            A fonte dos preços é a tabela CMED/ANVISA, atualizada periodicamente. O histórico de navegação e configurações fica apenas no navegador, sem cadastro obrigatório.
+            O PMC vem da tabela oficial da CMED/ANVISA. Os preços de farmácia são fictícios e servem só para demonstrar a comparação. O histórico de navegação e configurações fica apenas no navegador, sem cadastro obrigatório.
           </p>
         </article>
       </section>

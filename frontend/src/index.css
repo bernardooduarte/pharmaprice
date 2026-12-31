@@ -1626,3 +1626,58 @@ img { max-width: 100%; display: block; }
   .busca-progresso__preenchimento,
   .busca-progresso__etapa--ativa .busca-progresso__marcador { animation: none; }
 }
+
+/* Dados simulados x dados oficiais */
+.aviso-demonstrativo {
+  margin: 0.5rem 0 1rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px dashed #b45309;
+  border-radius: 8px;
+  background: #fffbeb;
+  color: #78350f;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.selo-simulado {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  background: #fef3c7;
+  color: #78350f;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.regra-pmc {
+  margin-top: 0.6rem;
+  color: #4b5563;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.regra-pmc p {
+  margin: 0.15rem 0;
+}
+
+.regra-pmc a {
+  color: #1d4ed8;
+}
+
+.regra-pmc__motivo {
+  color: #78350f;
+  font-weight: 600;
+}
+
+/* No cartão azul do PMC o texto precisa ser claro */
+.pmc-card .regra-pmc,
+.pmc-card .regra-pmc a,
+.pmc-card .regra-pmc__motivo {
+  color: #fff;
+}
+
+.pmc-card .pmc-comparacoes-titulo {
+  color: #fff;
+  opacity: 1;
+}

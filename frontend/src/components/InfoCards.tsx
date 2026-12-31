@@ -12,7 +12,7 @@ const cards = [
   {
     title: 'Histórico de Preços',
     description:
-      'Acompanhe a evolução dos preços praticados e tenha mais contexto para avaliar cada medicamento.',
+      'Veja como funciona a comparação ao longo do tempo, com preços de farmácia simulados para demonstração.',
   },
 ] as const
 

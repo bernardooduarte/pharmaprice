@@ -47,7 +47,7 @@ export function BuscaProgresso({ termo }: BuscaProgressoProps) {
       >
         <div className="busca-progresso__preenchimento" style={{ width: `${progresso}%` }} />
       </div>
-      <p className="busca-progresso__percentual">{`${Math.round(progresso)}% · ${Math.floor(segundos)}s`}</p>
+      <p className="busca-progresso__percentual">{`Progresso estimado: ${Math.round(progresso)}% · ${Math.floor(segundos)}s`}</p>
 
       <ol className="busca-progresso__etapas">
         {ETAPAS.map((etapa, i) => {

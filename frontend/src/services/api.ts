@@ -9,6 +9,15 @@ export type SearchMedicamentosParams = {
   uf: string
 }
 
+export type RegraPmc = {
+  status: 'confirmado' | 'aliquota_nao_confirmada' | 'restricao_hospitalar' | 'nao_publicado'
+  aliquota_icms: number | null
+  base_legal: string
+  fonte_url: string
+  consultado_em: string
+  mensagem: string | null
+}
+
 export type MedicamentoResultado = {
   id: number
   produto: string
@@ -18,7 +27,8 @@ export type MedicamentoResultado = {
   tipo_produto: string | null
   classe_terapeutica: string | null
   pmc: number | null
-  campo_pmc_usado: string
+  campo_pmc_usado: string | null
+  regra_pmc: RegraPmc
   uf: string
   data_publicacao_cmed: string | null
 }
@@ -43,9 +53,16 @@ export type MedicamentoDetalhe = {
   pmc_0: number | null
   pmc_12: number | null
   pmc_17: number | null
+  pmc_17_5: number | null
   pmc_18: number | null
   pmc_19: number | null
+  pmc_19_5: number | null
   pmc_20: number | null
+  pmc_20_5: number | null
+  pmc_21: number | null
+  pmc_22: number | null
+  pmc_22_5: number | null
+  pmc_23: number | null
   fonte_url: string | null
   data_publicacao_cmed: string | null
   historico_precos_count: number
@@ -61,6 +78,7 @@ export type HistoricoPreco = {
   tipo_fonte: string
   data_coleta: string
   observacao: string | null
+  demonstrativo: boolean
   created_at: string
 }
 
@@ -69,6 +87,7 @@ export type ComparacaoPrecoItem = {
   fonte: string
   tipo_fonte: string
   data_coleta: string
+  demonstrativo: boolean
   acima_pmc: boolean | null
   diferenca_valor: number | null
   diferenca_percentual: number | null
@@ -81,6 +100,7 @@ export type ComparacaoPrecos = {
   apresentacao: string
   uf: string
   pmc: number | null
+  regra_pmc: RegraPmc
   precos_encontrados: ComparacaoPrecoItem[]
 }
 

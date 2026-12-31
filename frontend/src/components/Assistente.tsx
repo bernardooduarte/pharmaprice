@@ -25,11 +25,11 @@ function responderMensagem(texto: string): string {
   }
 
   if (normalizado.includes('histórico')) {
-    return 'O histórico mostra os preços coletados ao longo do tempo. Isso ajuda a identificar tendências e variações em relação ao PMC.'
+    return 'O histórico compara preços ao longo do tempo com o PMC. Neste protótipo, os preços de farmácia são simulados: só o PMC é oficial.'
   }
 
   if (normalizado.includes('caro') || normalizado.includes('preço')) {
-    return 'Compare o valor coletado com o PMC exibido em cada resultado. Se estiver acima do PMC, o preço está fora do teto regulatório.'
+    return 'Compare o preço que a farmácia cobra de você com o PMC exibido no resultado. Se estiver acima do PMC, está fora do teto regulatório. Os preços de farmácia mostrados aqui são simulados.'
   }
 
   return 'Não tenho informação específica sobre isso. Consulte um farmacêutico.'

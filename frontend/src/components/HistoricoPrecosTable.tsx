@@ -1,4 +1,5 @@
 import type { HistoricoPreco } from '../services/api'
+import { AvisoDemonstrativo } from './AvisoDemonstrativo'
 
 interface HistoricoPrecosTableProps {
   historico: HistoricoPreco[];
@@ -17,9 +18,14 @@ const HistoricoPrecosTable = ({ historico, uf }: HistoricoPrecosTableProps) => {
     );
   }
 
+  const temDemonstrativo = historico.some((h) => h.demonstrativo)
+
   return (
     <div className="card historico-card">
-      <h3 className="card-titulo">Histórico de preços — {uf}</h3>
+      <h3 className="card-titulo">
+        Histórico de preços {temDemonstrativo && 'simulados '}({uf})
+      </h3>
+      {temDemonstrativo && <AvisoDemonstrativo />}
       <div className="historico-table-wrapper">
         <table className="historico-table">
           <thead>
@@ -27,7 +33,7 @@ const HistoricoPrecosTable = ({ historico, uf }: HistoricoPrecosTableProps) => {
               <th>Fonte</th>
               <th>Preço</th>
               <th>UF</th>
-              <th>Data coleta</th>
+              <th>{temDemonstrativo ? 'Data' : 'Data coleta'}</th>
               <th>Tipo</th>
               <th>Observação</th>
             </tr>
@@ -35,7 +41,10 @@ const HistoricoPrecosTable = ({ historico, uf }: HistoricoPrecosTableProps) => {
           <tbody>
             {historico.map((h) => (
               <tr key={h.id}>
-                <td>{h.fonte}</td>
+                <td>
+                  {h.fonte}
+                  {h.demonstrativo && <span className="selo-simulado">Simulado</span>}
+                </td>
                 <td className="td-preco">
                   {h.preco.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
                 </td>

@@ -42,6 +42,8 @@ export function GraficoHistoricoPrecos({ historico, pmc }: GraficoHistoricoPreco
     return null
   }
 
+  const temDemonstrativo = historico.some((item) => item.demonstrativo)
+
   const pontos: PontosGrafico[] = [...historico]
     .sort((a, b) => new Date(a.data_coleta).getTime() - new Date(b.data_coleta).getTime())
     .map((item) => ({
@@ -52,9 +54,13 @@ export function GraficoHistoricoPrecos({ historico, pmc }: GraficoHistoricoPreco
 
   return (
     <section className="card grafico-historico-card">
-      <h3 className="card-titulo">Evolução dos preços</h3>
+      <h3 className="card-titulo">
+        Evolução dos preços{temDemonstrativo && ' simulados'}
+      </h3>
       <p className="grafico-historico-card__subtitulo">
-        Linha do preço coletado ao longo do tempo, com referência do PMC quando disponível.
+        {temDemonstrativo
+          ? 'Valores fictícios de demonstração. A linha tracejada é o PMC da CMED, quando disponível.'
+          : 'Preço coletado ao longo do tempo. A linha tracejada é o PMC da CMED, quando disponível.'}
       </p>
       <div className="grafico-historico-card__chart">
         <ResponsiveContainer width="100%" height={280}>

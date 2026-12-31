@@ -13,8 +13,8 @@ export function ComoFuncionaPage() {
         {[
           ['1', 'Buscar', 'Digite o nome do medicamento ou princípio ativo e selecione a UF de referência.'],
           ['2', 'Ver PMC', 'Confira se existe PMC publicado e compare o teto regulatório com a lista de resultados.'],
-          ['3', 'Abrir detalhes', 'Na tela de detalhes você vê histórico, gráfico de evolução e equivalentes.'],
-          ['4', 'Comparar', 'Use os dados apresentados para avaliar diferença de preço e variação ao longo do tempo.'],
+          ['3', 'Abrir detalhes', 'A tela de detalhes traz equivalentes e um histórico com preços de farmácia simulados.'],
+          ['4', 'Comparar', 'Compare o PMC com o preço que a farmácia cobra de você.'],
         ].map(([numero, titulo, texto]) => (
           <article key={numero} className="card step-card">
             <span className="step-card__numero">{numero}</span>

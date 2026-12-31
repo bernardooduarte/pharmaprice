@@ -3,12 +3,14 @@ import React from 'react'
 import { Assistente } from './components/Assistente'
 import { ComoFuncionaPage } from './pages/ComoFuncionaPage'
 import { ConfiguracoesPage } from './pages/ConfiguracoesPage'
-import DetalhesPage from './pages/DetalhesPage'
 import { HistoricoPage } from './pages/HistoricoPage'
 import { HomePage } from './pages/HomePage'
 import { ResultadosPage } from './pages/ResultadosPage'
 import { SobrePage } from './pages/SobrePage'
 import { getConfiguracoes } from './services/configuracoes'
+
+// Só esta página usa a biblioteca de gráficos, a maior parte do bundle.
+const DetalhesPage = React.lazy(() => import('./pages/DetalhesPage'))
 
 type AppPage = 'home' | 'resultados' | 'detalhes' | 'historico' | 'configuracoes' | 'como-funciona' | 'sobre'
 
@@ -82,7 +84,11 @@ const App: React.FC = () => {
         </div>
       </header>
 
-      {page === 'detalhes' && <DetalhesPage />}
+      {page === 'detalhes' && (
+        <React.Suspense fallback={<p className="detalhes-loading">Carregando…</p>}>
+          <DetalhesPage />
+        </React.Suspense>
+      )}
       {page === 'resultados' && <ResultadosPage route={window.location.href} />}
       {page === 'historico' && <HistoricoPage />}
       {page === 'configuracoes' && <ConfiguracoesPage />}
@@ -93,7 +99,7 @@ const App: React.FC = () => {
       <footer className="site-footer">
         <div className="site-footer__inner">
           <span className="site-footer__brand">PharmaPrice</span>
-          <p className="site-footer__copy">© 2026 PharmaPrice. Dados baseados na tabela CMED/ANVISA.</p>
+          <p className="site-footer__copy">© 2026 PharmaPrice. PMC da tabela CMED/ANVISA. Preços de farmácia simulados.</p>
           <nav className="site-footer__links" aria-label="Links do rodapé">
             <a href="/configuracoes">Configurações</a>
             <a href="/como-funciona">Como Funciona</a>
