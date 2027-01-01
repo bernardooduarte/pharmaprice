@@ -312,7 +312,7 @@ Regras aplicadas:
 
 > DUARTE, B. O.; MORAES, E. A. P. PharmaPrice: transparência regulatória e inteligência artificial explicável na comparação de preços de medicamentos. In: **XX CNEG e XII INOVARSE**, Rio de Janeiro, 2026.
 
-DOI informado nos anais: `10.14488/cneg2026_cneg_pt_093_0741_23633`. Em 31/12/2026 ele ainda não abria em doi.org.
+DOI informado nos anais: `10.14488/cneg2026_cneg_pt_093_0741_23633`.
 
 O artigo discute IA explicável como proposta; este protótipo não tem IA implementada.
 
